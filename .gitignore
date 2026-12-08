@@ -5,3 +5,4 @@ node_modules/
 /tmp/
 scripts/.keys.json
 video/
+.alma-snapshots/
