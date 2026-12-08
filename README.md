@@ -120,7 +120,7 @@ index.html                   web client (published by GitHub Pages)
 deploy/gavel/                exactly the files that were deployed
 scripts/demo_record.py       drives one real auction on onyx-1 and records the client
 docs/demo.mp4                the recording it produced
-docs/shots/                  stills from the live site
+docs/shots/                  stills from the live site (list.png, settled-auction.png)
 ```
 
 ## Run the tests
