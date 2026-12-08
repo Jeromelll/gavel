@@ -15,7 +15,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GNO_HOME = os.path.join(ROOT, ".gno-home")
-PKG = "gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel"
+PKG = "gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel/v2"
 RPC = "https://rpc.onyx.testnets.gno.land:443"
 SITE = "https://jeromelll.github.io/gavel/"
 

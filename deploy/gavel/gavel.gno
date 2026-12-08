@@ -60,7 +60,7 @@ const (
 
 	// PkgPath is where this realm is deployed. Only the copy-paste commands on
 	// the rendered page need it; in-page links are relative.
-	PkgPath = "gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel"
+	PkgPath = "gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel/v2"
 )
 
 // Bid is one sealed commitment and, after reveal, the bid behind it.

@@ -120,10 +120,12 @@ func renderAuction(a *Auction, now int64) string {
 		b.WriteString("## Result\n\n")
 		if a.Sold {
 			b.WriteString("**Sold** to `" + shortAddr(a.Winner) + "` for **" + gnot(a.Price) + "**.\n\n")
-			b.WriteString("The winner's own bid is private unless the winner reveals it; the price is the " +
-				"second-highest revealed bid (or the reserve, if only one bid qualified). That rule is what " +
-				"makes bidding your true value safe: you cannot overpay, and shading your bid only loses " +
-				"auctions you would have won.\n\n")
+			if wb := a.bidOf(a.Winner); wb != nil && wb.Revealed {
+				b.WriteString("The winner committed " + gnot(wb.Amount) + " and pays " + gnot(a.Price) +
+					", because the price is the **second-highest** qualifying bid, not the highest. " +
+					"That is the rule that makes bidding your true value safe: you cannot overpay, and " +
+					"shading your bid only loses auctions you would have won.\n\n")
+			}
 		} else {
 			b.WriteString("**Unsold** — no revealed bid reached the reserve of " + gnot(a.Reserve) + ".\n\n")
 		}
