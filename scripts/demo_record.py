@@ -58,8 +58,17 @@ def call(key, fn, *args, send_ugnot=None):
     blob = out.stdout + out.stderr
     print(("  ok  " if "OK!" in blob else "  ERR ") + fn + " " + " ".join(map(str, args))[:80])
     if "OK!" not in blob:
-        print(blob[-800:], file=sys.stderr)
+        print(blob[-400:], file=sys.stderr)
     return "OK!" in blob
+
+
+def call_retry(key, fn, *args, send_ugnot=None, tries=2):
+    """The public RPC drops requests in bursts; a dropped tx just needs resending."""
+    for i in range(tries):
+        if call(key, fn, *args, send_ugnot=send_ugnot):
+            return True
+        time.sleep(2 + i)
+    return False
 
 
 def commit_hash(aid, addr, amount, salt):
@@ -76,7 +85,7 @@ def main():
     reveal_end = commit_end + 80
 
     print("creating auction…")
-    ok = call("tavern", "CreateAuction", "Lot 2 · the tavern's brass key",
+    ok = call_retry("tavern", "CreateAuction", "Lot 2 · the tavern's brass key",
                     "Cut at the tavern door in 1998. The lock is long gone; the key is not.",
                     2_000_000, commit_end, reveal_end)
     if not ok:
@@ -93,7 +102,7 @@ def main():
         aid = int(raw.split('"id":')[-1].split(",")[0])
     print("auction id", aid)
 
-    bids = [("alice", 3_000_000, "a1"), ("bob", 5_000_000, "b1"), ("carol", 4_000_000, "c1")]
+    bids = [("alice", 2_000_000, "a1"), ("dave", 4_000_000, "d1"), ("carol", 3_000_000, "c1")]
 
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome")
@@ -122,7 +131,7 @@ def main():
         print("commits…")
         for key, amount, salt in bids:
             addr = KEYS[key][1]
-            call(key, "CommitBid", aid, commit_hash(aid, addr, amount, salt), send_ugnot=BOND)
+            call_retry(key, "CommitBid", aid, commit_hash(aid, addr, amount, salt), send_ugnot=BOND)
             refresh(2000)
 
         # wait out the commit window, refreshing so the phase change is visible
@@ -132,7 +141,7 @@ def main():
 
         print("reveals…")
         for key, amount, salt in bids:
-            call(key, "RevealBid", aid, amount, salt, send_ugnot=amount)
+            call_retry(key, "RevealBid", aid, amount, salt, send_ugnot=amount)
             refresh(2000)
 
         while time.time() < reveal_end + 3:
@@ -140,7 +149,7 @@ def main():
             refresh(1200)
 
         print("settling…")
-        call("carol", "Settle", aid)
+        call_retry("alice", "Settle", aid)
         refresh(3000)
         page.wait_for_timeout(4000)
 

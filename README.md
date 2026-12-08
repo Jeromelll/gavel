@@ -2,13 +2,15 @@
 
 **Sealed-bid auctions on Gno.land. The winner pays the second-highest bid.**
 
-Live realm (Onyx testnet): https://gnoweb.onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel
+Live realm (Onyx testnet): https://gnoweb.onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel/v2
 Web client: https://jeromelll.github.io/gavel/
 Demo video: [docs/demo.mp4](docs/demo.mp4) — one real auction, start to finish, on onyx-1
 
-Three bidders (3, 5 and 4 GNOT) ran through that realm: the 5 GNOT bidder won and
-paid **4 GNOT**, the losers were refunded in full, and the realm's balance went to
-zero. That auction is `#4`; `#5` is open right now if you want to commit a bid.
+Three bidders ran through that realm in front of the camera. `dave` committed
+4 GNOT and won, paying **2 GNOT** — the second-highest revealed bid, which was also
+the reserve. `carol` committed but never revealed, so her bond went to the seller,
+and `alice` was refunded in full. That is auction `#7`; the realm's balance after
+settlement is zero.
 
 ---
 

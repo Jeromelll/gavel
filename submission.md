@@ -3,7 +3,7 @@
 **Project name:** Gavel
 **One-liner:** Sealed-bid auctions on Gno.land — the winner pays the second-highest bid.
 
-- **Live realm (Onyx testnet):** https://gnoweb.onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel
+- **Live realm (Onyx testnet):** https://gnoweb.onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel/v2
 - **Repository:** https://github.com/Jeromelll/gavel
 - **Web client:** https://jeromelll.github.io/gavel/
 - **Demo video:** `docs/demo.mp4` (also linked from the repo README)
@@ -40,6 +40,8 @@ which is also where the transactions and the money can be verified.
 4. Or clone the repo and run `cd gno && gno test ./...` — the filetest drives a
    real three-bidder auction (3, 5 and 4 GNOT), asserts the 5 GNOT bidder pays
    4 GNOT, that losers are refunded in full, and that the realm ends at zero.
+   Auction `#7` on Onyx is the same flow run live for the demo video: a 4 GNOT bid
+   won and paid 2, and an unrevealed commitment forfeited its bond to the seller.
 
 ## Technical notes
 
