@@ -1,0 +1,2489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Gavel — sealed-bid auctions on Gno.land</title>
+<meta name="description" content="A sealed-bid auction house on Gno.land. Commit to a hash, reveal after the window closes, and the winner pays the second-highest bid.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2314100e'/%3E%3Cpath d='M7 23h18M10 23V11l6-4 6 4v12' stroke='%23c8a24a' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+<style>
+  /* ---------------------------------------------------------------- tokens */
+  :root {
+    --bg: #14100e;
+    --bg-1: #1a1512;
+    --bg-2: #201a16;
+    --bg-3: #261f19;
+    --line: #322a21;
+    --line-2: #463722;
+    --brass: #c8a24a;
+    --brass-soft: #d8bb79;
+    --brass-dim: #a2833f;
+    --cream: #ece3d3;
+    --muted: #a8997f;
+    --faint: #7d705f;
+    --green: #86ab6d;
+    --red: #c86c52;
+    --amber: #d9a857;
+    --serif: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', 'Times New Roman', serif;
+    --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+    --maxw: 1000px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--cream);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(120% 80% at 50% -20%, rgba(200, 162, 74, 0.07), transparent 60%);
+    z-index: 0;
+  }
+
+  .wrap { position: relative; z-index: 1; }
+
+  a { color: var(--brass-soft); text-decoration: none; }
+  a:hover { color: var(--brass); }
+  a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--brass);
+    outline-offset: 2px;
+  }
+
+  code, pre, .num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  /* Long identifiers (realm paths, hashes) must never widen the page. */
+  p code, li code, h2 code, td code, .meta code, .verdict-detail code, .out-pre code, .note code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  /* ------------------------------------------------------------- masthead */
+  .masthead {
+    border-bottom: 1px solid var(--line);
+    padding: 26px 24px 20px;
+  }
+  .masthead-inner {
+    max-width: var(--maxw);
+    margin: 0 auto;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+  .brand h1 {
+    font-family: var(--serif);
+    font-size: 30px;
+    line-height: 1;
+    letter-spacing: 0.14em;
+    font-weight: 400;
+    margin: 0;
+    color: var(--cream);
+    text-transform: uppercase;
+  }
+  .brand .rule {
+    width: 34px;
+    height: 1px;
+    background: var(--brass-dim);
+    transform: translateY(-8px);
+  }
+  .brand .tag {
+    font-size: 12px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--brass-dim);
+  }
+  .chainline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--faint);
+    letter-spacing: 0.02em;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .chainline code { color: var(--muted); font-size: 12px; }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--faint);
+    box-shadow: 0 0 0 3px rgba(0,0,0,0.25);
+    flex: none;
+  }
+  .dot.is-ok { background: var(--green); }
+  .dot.is-err { background: var(--red); }
+  .dot.is-loading { background: var(--brass); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: .35 } 50% { opacity: 1 } }
+
+  /* ------------------------------------------------------------------ main */
+  main {
+    max-width: var(--maxw);
+    margin: 0 auto;
+    padding: 40px 24px 72px;
+  }
+
+  .lede {
+    font-family: var(--serif);
+    font-size: 21px;
+    line-height: 1.5;
+    color: var(--cream);
+    max-width: 62ch;
+    margin: 0 0 10px;
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 14.5px;
+    max-width: 66ch;
+    margin: 0 0 34px;
+  }
+
+  .section {
+    margin-top: 46px;
+  }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .section-head h2 {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--brass);
+    margin: 0;
+    white-space: nowrap;
+  }
+  .section-head .hair {
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+  .section-head .count {
+    font-size: 12px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* -------------------------------------------------------------- ledger rows */
+  .ledger { border-top: 1px solid var(--line); }
+  .row-head, a.row {
+    display: grid;
+    grid-template-columns: minmax(0, 2.3fr) 116px minmax(96px, 0.7fr) 74px 84px minmax(120px, 0.9fr);
+    gap: 18px;
+    align-items: center;
+  }
+  .row-head {
+    padding: 10px 12px;
+    font-size: 10.5px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--faint);
+    border-bottom: 1px solid var(--line);
+  }
+  .row-head > span:not(:first-child):not(:nth-child(2)) { text-align: right; }
+  .row-head > span:nth-child(2) { text-align: left; }
+
+  a.row {
+    padding: 18px 12px;
+    border-bottom: 1px solid var(--line);
+    color: inherit;
+    position: relative;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+  a.row:hover, a.row:focus-visible {
+    background: var(--bg-1);
+    color: inherit;
+  }
+  a.row:hover::before, a.row:focus-visible::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 2px;
+    background: var(--brass);
+  }
+  .row-title {
+    font-family: var(--serif);
+    font-size: 19px;
+    line-height: 1.3;
+    display: block;
+    color: var(--cream);
+  }
+  .row-sub {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--faint);
+    letter-spacing: 0.02em;
+  }
+  .col-num, .col-time { text-align: right; }
+  .col-num .k, .col-time .k {
+    display: none;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--faint);
+    margin-right: 6px;
+  }
+  .col-num .v, .col-time .v {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 14.5px;
+    color: var(--cream);
+    white-space: nowrap;
+  }
+  .col-num .v i, .col-time .v i {
+    font-style: normal;
+    font-size: 11px;
+    color: var(--faint);
+    margin-left: 3px;
+  }
+  .col-time .v { color: var(--brass-soft); }
+  .col-time .v.is-closed { color: var(--faint); }
+  .col-time .v.is-urgent { color: var(--amber); }
+  .col-time .k { margin-right: 0; margin-top: 3px; display: block; }
+  .col-time { text-align: right; }
+
+  /* ------------------------------------------------------------------ pills */
+  .pill {
+    display: inline-block;
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 2px;
+    border: 1px solid var(--line-2);
+    color: var(--muted);
+    white-space: nowrap;
+    line-height: 1.5;
+  }
+  .pill--committing { border-color: var(--brass-dim); color: var(--brass-soft); }
+  .pill--revealing { border-color: var(--brass); color: var(--brass); background: rgba(200,162,74,0.08); }
+  .pill--settling { border-color: #5c5348; color: var(--cream); }
+  .pill--sold { background: var(--brass); border-color: var(--brass); color: #191410; font-weight: 600; }
+  .pill--unsold { border-color: #443a30; color: var(--faint); }
+
+  /* ------------------------------------------------------------- detail head */
+  .backlink {
+    display: inline-block;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--faint);
+    margin-bottom: 22px;
+  }
+  .backlink:hover { color: var(--brass); }
+
+  .detail-title {
+    font-family: var(--serif);
+    font-size: clamp(30px, 5vw, 44px);
+    line-height: 1.15;
+    font-weight: 400;
+    margin: 0 0 14px;
+    color: var(--cream);
+    letter-spacing: -0.01em;
+  }
+  .detail-meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--faint);
+    margin-bottom: 18px;
+  }
+  .detail-meta .sep { color: var(--line-2); }
+  .detail-desc {
+    font-size: 16px;
+    color: var(--muted);
+    max-width: 68ch;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 0 0 8px;
+  }
+
+  /* ------------------------------------------------------------------ facts */
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
+    border: 1px solid var(--line);
+    background: var(--bg-1);
+    margin-top: 28px;
+  }
+  .fact {
+    padding: 14px 16px;
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
+  }
+  .fact .k {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--faint);
+    margin-bottom: 5px;
+  }
+  .fact .v {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    color: var(--cream);
+    overflow-wrap: anywhere;
+  }
+  .fact .v.lead { color: var(--brass-soft); }
+  .fact .v small { color: var(--faint); font-size: 11px; font-family: var(--sans); }
+
+  /* ---------------------------------------------------------------- tables */
+  .tablewrap { overflow-x: auto; border-top: 1px solid var(--line); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  th {
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--faint);
+    font-weight: 500;
+  }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  td.wrap { white-space: normal; overflow-wrap: anywhere; }
+  tbody tr:hover { background: var(--bg-1); }
+  .state-sealed { color: var(--faint); font-size: 12px; letter-spacing: 0.06em; }
+  .state-revealed { color: var(--green); font-size: 12px; letter-spacing: 0.06em; }
+  .tag-winner {
+    display: inline-block;
+    margin-left: 8px;
+    font-family: var(--sans);
+    font-size: 9.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--brass);
+    border: 1px solid var(--brass-dim);
+    padding: 1px 6px;
+    border-radius: 2px;
+  }
+  .tag-below { color: var(--faint); font-size: 11px; font-family: var(--sans); }
+  .empty {
+    padding: 20px 12px;
+    color: var(--faint);
+    font-size: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* ----------------------------------------------------------------- result */
+  .result-card {
+    border: 1px solid var(--line-2);
+    background: linear-gradient(180deg, rgba(200,162,74,0.06), transparent 70%), var(--bg-1);
+    padding: 22px 24px;
+    margin-top: 30px;
+  }
+  .result-card h3 {
+    font-family: var(--sans);
+    font-size: 10.5px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--brass);
+    margin: 0 0 14px;
+    font-weight: 600;
+  }
+  .result-line {
+    font-family: var(--serif);
+    font-size: 24px;
+    line-height: 1.35;
+    margin: 0 0 6px;
+    color: var(--cream);
+  }
+  .result-line .money { font-family: var(--mono); font-size: 22px; color: var(--brass-soft); font-variant-numeric: tabular-nums; }
+  .why {
+    margin: 16px 0 0;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 13.5px;
+    color: var(--muted);
+    max-width: 70ch;
+  }
+  .why strong { color: var(--cream); font-weight: 600; }
+
+  /* ------------------------------------------------------------------ steps */
+  .step {
+    border: 1px solid var(--line);
+    background: var(--bg-1);
+    padding: 22px 24px;
+    margin-bottom: 16px;
+  }
+  .step.is-locked { opacity: 0.62; }
+  .step-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
+  .step-num {
+    width: 24px; height: 24px;
+    border: 1px solid var(--brass-dim);
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--brass);
+    flex: none;
+  }
+  .step-head h3 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    margin: 0;
+    color: var(--cream);
+  }
+  .step-state {
+    margin-left: auto;
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .step-state.is-open { color: var(--brass); }
+  .step-copy {
+    font-size: 13.5px;
+    color: var(--muted);
+    margin: 0 0 16px;
+    max-width: 72ch;
+  }
+  .step-copy code { color: var(--brass-soft); font-size: 12.5px; }
+
+  .fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .field { min-width: 0; }
+  .field label {
+    display: block;
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--faint);
+    margin-bottom: 6px;
+  }
+  .field .hint { display: block; margin-top: 5px; font-size: 11.5px; color: var(--faint); }
+  .field-wide { grid-column: 1 / -1; }
+  input[type="text"], input[type="password"] {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--line-2);
+    color: var(--cream);
+    font-family: var(--mono);
+    font-size: 13.5px;
+    padding: 10px 12px;
+    border-radius: 2px;
+    transition: border-color 140ms ease;
+  }
+  input[type="text"]:focus, input[type="password"]:focus { border-color: var(--brass-dim); }
+  input::placeholder { color: #5c5348; }
+  input[readonly] { color: var(--muted); }
+
+  .inline-btn {
+    background: none;
+    border: 1px solid var(--line-2);
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 4px 8px;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: color 140ms ease, border-color 140ms ease;
+  }
+  .inline-btn:hover { color: var(--brass); border-color: var(--brass-dim); }
+
+  .salt-row { display: flex; gap: 8px; align-items: stretch; }
+  .salt-row input { flex: 1; min-width: 0; }
+  .salt-row .inline-btn { flex: none; }
+
+  .warn {
+    margin: 14px 0 0;
+    font-size: 12.5px;
+    color: var(--amber);
+    border-left: 2px solid var(--brass-dim);
+    padding: 2px 0 2px 12px;
+  }
+
+  .out {
+    margin-top: 16px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    padding: 14px 16px;
+  }
+  .out-label {
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--faint);
+    margin-bottom: 8px;
+  }
+  .out-value {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .out-value code {
+    font-size: 13px;
+    color: var(--brass-soft);
+    overflow-wrap: anywhere;
+    flex: 1;
+    min-width: 200px;
+  }
+  .out-pre {
+    margin-top: 10px;
+    font-size: 11.5px;
+    color: var(--faint);
+    overflow-wrap: anywhere;
+  }
+  .out-pre code { color: var(--muted); }
+
+  .verdict {
+    margin-top: 16px;
+    padding: 12px 14px;
+    border-left: 3px solid var(--line-2);
+    background: var(--bg);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .verdict.is-match { border-left-color: var(--green); color: var(--green); }
+  .verdict.is-mismatch { border-left-color: var(--red); color: var(--red); }
+  .verdict strong { letter-spacing: 0.08em; text-transform: uppercase; font-size: 11.5px; }
+  .verdict code { color: inherit; opacity: 0.85; overflow-wrap: anywhere; }
+  .verdict .verdict-detail { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; }
+
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
+  .btn {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 10px 16px;
+    border-radius: 2px;
+    cursor: pointer;
+    border: 1px solid var(--brass-dim);
+    background: var(--brass);
+    color: #191410;
+    font-weight: 600;
+    transition: background-color 140ms ease, opacity 140ms ease;
+  }
+  .btn:hover:not(:disabled) { background: var(--brass-soft); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn--ghost {
+    background: transparent;
+    color: var(--muted);
+    border-color: var(--line-2);
+    font-weight: 500;
+  }
+  .btn--ghost:hover:not(:disabled) { color: var(--brass); border-color: var(--brass-dim); background: transparent; }
+
+  .cli { margin-top: 16px; }
+  .cli-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .cli-head span {
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  pre.cmd {
+    margin: 0;
+    background: #100d0b;
+    border: 1px solid var(--line);
+    padding: 13px 15px;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-radius: 2px;
+  }
+  pre.cmd b { color: var(--brass-soft); font-weight: 400; }
+
+  .txout { margin-top: 14px; font-size: 13px; }
+  .txout .line { display: block; }
+  .txout.ok { color: var(--green); }
+  .txout.err { color: var(--red); }
+  .txout.pending { color: var(--muted); }
+  .txout pre {
+    margin: 10px 0 0;
+    background: #100d0b;
+    border: 1px solid var(--line);
+    padding: 12px;
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 260px;
+    overflow: auto;
+    border-radius: 2px;
+  }
+
+  /* ------------------------------------------------------------ error state */
+  .errbox {
+    border: 1px solid #4a2f26;
+    background: rgba(200, 108, 82, 0.05);
+    padding: 26px 28px;
+    margin-top: 12px;
+  }
+  .errbox h2 {
+    font-family: var(--serif);
+    font-size: 25px;
+    font-weight: 400;
+    margin: 0 0 10px;
+    color: var(--cream);
+    /* the title can carry a realm path with no break opportunity in it */
+    overflow-wrap: anywhere;
+  }
+  .errbox p { color: var(--muted); font-size: 14px; margin: 0 0 14px; max-width: 68ch; }
+  .errbox pre {
+    background: #100d0b;
+    border: 1px solid var(--line);
+    padding: 12px 14px;
+    font-size: 12px;
+    color: #b98a72;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 0 0 16px;
+    max-height: 300px;
+    border-radius: 2px;
+  }
+  .errbox .meta { font-size: 12px; color: var(--faint); }
+
+  .loading {
+    padding: 40px 0;
+    color: var(--faint);
+    font-size: 14px;
+    letter-spacing: 0.06em;
+  }
+  .loading span { display: inline-block; animation: pulse 1.4s ease-in-out infinite; }
+
+  /* ---------------------------------------------------------------- footer */
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 30px 24px 48px;
+  }
+  .footer-inner {
+    max-width: var(--maxw);
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--faint);
+  }
+  .footer-inner .no-backend { color: var(--muted); }
+  .footer-links { display: flex; gap: 18px; flex-wrap: wrap; }
+  .footer-links a { color: var(--faint); }
+  .footer-links a:hover { color: var(--brass); }
+
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+
+  .verify-list {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+  .verify-list li { margin-bottom: 6px; }
+  .verify-list code { color: var(--brass-soft); font-size: 12px; }
+
+  /* --------------------------------------------------------------- responsive */
+  @media (max-width: 900px) {
+    .lede { font-size: 19px; }
+  }
+
+  @media (max-width: 720px) {
+    .masthead { padding: 20px 16px 16px; }
+    .masthead-inner { align-items: flex-start; flex-direction: column; gap: 14px; }
+    .chainline { justify-content: flex-start; }
+    main { padding: 28px 16px 56px; }
+    .brand h1 { font-size: 24px; }
+    .brand .rule { display: none; }
+
+    .row-head { display: none; }
+    a.row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 14px;
+      row-gap: 8px;
+      padding: 16px 10px;
+    }
+    a.row .col-item { flex: 1 1 180px; min-width: 0; }
+    a.row .col-phase { flex: 0 0 auto; margin-left: auto; align-self: start; }
+    a.row .col-num { flex: 0 0 auto; text-align: left; }
+    a.row .col-time { flex: 1 1 100%; text-align: left; display: flex; align-items: baseline; gap: 0; }
+    .col-num .k { display: inline; }
+    .col-time .k { display: inline; margin-top: 0; margin-left: 6px; }
+    .col-num .v { font-size: 13.5px; }
+    .row-title { font-size: 17.5px; }
+
+    .facts { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+    .step { padding: 18px 16px; }
+    .step-state { margin-left: 0; width: 100%; }
+    .result-card { padding: 18px 16px; }
+    .result-line { font-size: 20px; }
+    .result-line .money { font-size: 18px; }
+    .fields { grid-template-columns: 1fr; }
+    .out-value { flex-direction: column; gap: 8px; }
+    .footer-inner { flex-direction: column; gap: 12px; }
+    th, td { padding: 10px 8px; font-size: 12.5px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">
+        <h1>Gavel</h1>
+        <span class="rule"></span>
+        <span class="tag">Sealed-bid auctions</span>
+      </div>
+      <div class="chainline">
+        <span class="dot" id="chain-dot"></span>
+        <span id="chain-status">connecting</span>
+        <span aria-hidden="true">·</span>
+        <code id="chain-id">onyx-1</code>
+        <span aria-hidden="true">·</span>
+        <code id="chain-host">rpc.onyx.testnets.gno.land</code>
+        <button class="inline-btn" id="refresh" type="button" title="Re-read the realm from the chain">refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <footer>
+    <div class="footer-inner">
+      <span class="no-backend">no backend — reads and writes go straight to the chain</span>
+      <span class="footer-links">
+        <a id="gnoweb-link" href="https://gnoweb.onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel" target="_blank" rel="noopener">realm on gnoweb</a>
+        <a href="https://onyx.testnets.gno.land/" target="_blank" rel="noopener">onyx-1 testnet</a>
+      </span>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------- constants */
+  var CONFIG = {
+    rpc: 'https://rpc.onyx.testnets.gno.land',
+    pkgPath: 'gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel',
+    chainId: 'onyx-1',
+    unit: 1000000,
+    defaultBond: 1000000,
+    gasFee: '1000000ugnot',
+    gasWanted: 10000000,
+    gnowebPrimary: 'https://gnoweb.onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel',
+    gnowebFallback: 'https://onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel'
+  };
+
+  var state = {
+    status: 'loading',   // loading | ok | error
+    error: null,         // {title, detail, kind}
+    auctions: [],
+    byId: {},
+    bond: CONFIG.defaultBond,
+    offset: 0,           // serverNow - localNow, seconds
+    fetchedAt: 0,
+    address: '',
+    view: 'index',
+    viewId: null,
+    refreshedAt: null
+  };
+
+  var tickers = [];
+  var refetchTimer = null;
+
+  /* ----------------------------------------------------------------- utils */
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function shortAddr(a) {
+    var s = String(a || '');
+    if (s.length <= 12) return s;
+    return s.slice(0, 6) + '\u2026' + s.slice(-4);
+  }
+
+  // ugnot -> exact decimal GNOT string, no floats (mirrors the realm's gnot()).
+  function fmtGnot(ug) {
+    var v;
+    try { v = BigInt(String(ug == null ? 0 : ug)); } catch (e) { return '0'; }
+    var neg = v < 0n;
+    if (neg) v = -v;
+    var whole = v / 1000000n;
+    var frac = v % 1000000n;
+    var out = whole.toString();
+    if (frac !== 0n) {
+      out += '.' + frac.toString().padStart(6, '0').replace(/0+$/, '');
+    }
+    return (neg ? '-' : '') + out;
+  }
+
+  // "12.5" GNOT -> "12500000" ugnot, exactly. Returns null if unparseable.
+  function toUgot(str) {
+    var s = String(str == null ? '' : str).trim().replace(/[,\s_]/g, '');
+    if (s === '' || s === '.') return null;
+    if (!/^\d*(\.\d*)?$/.test(s)) return null;
+    var parts = s.split('.');
+    var whole = parts[0] || '0';
+    var frac = parts[1] || '';
+    if (frac.length > 6) return null;              // refuse to silently round
+    if (whole.length > 15) return null;
+    frac = (frac + '000000').slice(0, 6);
+    whole = whole.replace(/^0+(?=\d)/, '') || '0';
+    try {
+      var v = BigInt(whole) * BigInt(CONFIG.unit) + BigInt(frac || '0');
+      return v.toString();
+    } catch (e) { return null; }
+  }
+
+  function chainNow() { return Math.floor(Date.now() / 1000) + state.offset; }
+
+  function fmtCountdown(sec) {
+    if (sec <= 0) return 'closed';
+    var d = Math.floor(sec / 86400);
+    var h = Math.floor((sec % 86400) / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    if (d > 0) return d + 'd ' + String(h).padStart(2, '0') + 'h ' + String(m).padStart(2, '0') + 'm';
+    if (h > 0) return h + 'h ' + String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
+    return String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
+  }
+
+  function fmtDateTime(unix) {
+    if (!unix) return '—';
+    var d = new Date(unix * 1000);
+    if (isNaN(d.getTime())) return '—';
+    var opts = { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false };
+    try {
+      return d.toLocaleString(undefined, opts) + ' ' + tzName(d);
+    } catch (e) { return d.toString(); }
+  }
+
+  function tzName(d) {
+    try {
+      var parts = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(d);
+      for (var i = 0; i < parts.length; i++) if (parts[i].type === 'timeZoneName') return parts[i].value;
+    } catch (e) { /* ignore */ }
+    var m = /\(([^)]+)\)$/.exec(d.toString());
+    return m ? m[1] : '';
+  }
+
+  function phaseOf(a, now) {
+    if (a.settled && a.sold) return 'sold';
+    if (a.settled) return 'unsold';
+    if (now < a.commitEnd) return 'committing';
+    if (now < a.revealEnd) return 'revealing';
+    return 'settling';
+  }
+
+  function phaseLabel(ph) {
+    return ph;
+  }
+
+  function deadlineFor(a, ph) {
+    if (ph === 'committing') return a.commitEnd;
+    if (ph === 'revealing') return a.revealEnd;
+    return 0;
+  }
+
+  function leftLabel(a, ph) {
+    if (ph === 'committing') return 'to commit close';
+    if (ph === 'revealing') return 'to reveal close';
+    if (ph === 'settling') return 'awaiting settlement';
+    return 'settled';
+  }
+
+  function isAddress(s) { return /^g1[0-9a-z]{38}$/.test(String(s || '').trim()); }
+
+  function saltGen() {
+    var alpha = 'abcdefghijkmnopqrstuvwxyz23456789';
+    var out = '';
+    var buf = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(buf);
+    } else {
+      for (var i = 0; i < 16; i++) buf[i] = Math.floor(Math.random() * 256);
+    }
+    for (var j = 0; j < 16; j++) out += alpha[buf[j] % alpha.length];
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ sha256 */
+  // WebCrypto when available; a compact fallback so the page works on file://
+  // and in any browser without crypto.subtle (still zero dependencies).
+  function utf8Bytes(str) {
+    if (window.TextEncoder) return new TextEncoder().encode(str);
+    var esc_ = unescape(encodeURIComponent(str));
+    var out = new Uint8Array(esc_.length);
+    for (var i = 0; i < esc_.length; i++) out[i] = esc_.charCodeAt(i);
+    return out;
+  }
+
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+
+  var SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+
+  function sha256HexSync(str) {
+    var bytes = utf8Bytes(str);
+    var bitLen = bytes.length * 8;
+    var total = ((bytes.length + 9 + 63) >> 6) << 6;
+    var buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[bytes.length] = 0x80;
+    var dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Math.floor(bitLen / 4294967296));
+    dv.setUint32(total - 4, bitLen >>> 0);
+
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var w = new Uint32Array(64);
+
+    for (var off = 0; off < total; off += 64) {
+      for (var t = 0; t < 16; t++) w[t] = dv.getUint32(off + t * 4);
+      for (var t2 = 16; t2 < 64; t2++) {
+        var x = w[t2 - 15], y = w[t2 - 2];
+        var s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3);
+        var s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10);
+        w[t2] = (w[t2 - 16] + s0 + w[t2 - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var t3 = 0; t3 < 64; t3++) {
+        var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        var ch = (e & f) ^ (~e & g);
+        var t1 = (h + S1 + ch + SHA256_K[t3] + w[t3]) >>> 0;
+        var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t21 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t21) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;
+      H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
+      H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    var hex = '';
+    for (var i = 0; i < 8; i++) hex += H[i].toString(16).padStart(8, '0');
+    return hex;
+  }
+
+  function toHex(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, '0');
+    return s;
+  }
+
+  async function sha256Hex(str) {
+    if (window.crypto && window.crypto.subtle && window.crypto.subtle.digest) {
+      try {
+        var digest = await window.crypto.subtle.digest('SHA-256', utf8Bytes(str));
+        return toHex(new Uint8Array(digest));
+      } catch (e) { /* fall through to the sync implementation */ }
+    }
+    return sha256HexSync(str);
+  }
+
+  // The commitment the chain will verify: sha256("<id>|<bidder>|<amountUgnot>|<salt>").
+  function preimage(id, address, amountUgot, salt) {
+    return String(id) + '|' + String(address) + '|' + String(amountUgot) + '|' + String(salt);
+  }
+
+  async function commitHash(id, address, amountUgot, salt) {
+    return sha256Hex(preimage(id, address, amountUgot, salt));
+  }
+
+  /* -------------------------------------------------------------- base64/utf8 */
+  function b64encodeUtf8(str) {
+    var bytes = utf8Bytes(str);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function b64decodeUtf8(b64) {
+    var clean = String(b64).replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    while (clean.length % 4 !== 0) clean += '=';
+    var bin = atob(clean);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (window.TextDecoder) return new TextDecoder('utf-8').decode(bytes);
+    var escaped = '';
+    for (var j = 0; j < bytes.length; j++) escaped += '%' + bytes[j].toString(16).padStart(2, '0');
+    try { return decodeURIComponent(escaped); } catch (e) { return bin; }
+  }
+
+  /* --------------------------------------------------------------------- rpc */
+  function errorFromChain(logText) {
+    var text = String(logText || '');
+    var pkg = /package not found:\s*(\S+)/.exec(text);
+    if (pkg) {
+      return 'This realm is not deployed on the chain yet';
+    }
+    if (/invalid package path/i.test(text)) return 'The chain does not know this package path.';
+    return 'The chain returned an error.';
+  }
+
+  // Pulls the payload out of an abci_query envelope. Real onyx-1 nodes return
+  // result.response.ResponseBase.Data (base64) on success; the realm's docs also
+  // mention ResponseBase64 / response_base64 / value, so accept all of them.
+  function unwrapQuery(payload) {
+    if (payload && payload.error) {
+      var m = payload.error.message || payload.error.data || 'unknown JSON-RPC error';
+      throw { title: 'The node returned a JSON-RPC error', detail: String(m) };
+    }
+    var result = payload && payload.result;
+    if (!result) throw { title: 'Unexpected response', detail: JSON.stringify(payload).slice(0, 600) };
+
+    var resp = result.response || result;
+    var base = resp.ResponseBase || resp.response_base || resp.response_base64 ? (resp.ResponseBase || resp) : resp;
+
+    var candidates = [
+      resp.ResponseBase64,
+      resp.response_base64,
+      resp.value,
+      resp.Value,
+      resp.Data,
+      base && base.Data,
+      base && base.Value,
+      base && base.ResponseBase64,
+      resp.ResponseBase && resp.ResponseBase.Data,
+      resp.ResponseBase && resp.ResponseBase.Value
+    ];
+
+    var raw = null;
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i];
+      if (typeof c === 'string' && c.length > 0) { raw = c; break; }
+    }
+
+    if (raw === null) {
+      var log = (base && base.Log) || (resp && resp.Log) || '';
+      var err = (base && base.Error) || (resp && resp.Error);
+      if (err || log) {
+        throw { title: errorFromChain(log), detail: tidyLog(log) || JSON.stringify(err) };
+      }
+      throw { title: 'Empty query result', detail: JSON.stringify(resp).slice(0, 600) };
+    }
+
+    return decodeLayered(raw);
+  }
+
+  function tidyLog(log) {
+    var s = String(log || '').trim();
+    var first = s.split('\n').slice(0, 6).join('\n');
+    return first.length > 900 ? first.slice(0, 900) + ' …' : first;
+  }
+
+  // The payload may be plain JSON, base64 of JSON, or JSON-encoded-again.
+  function decodeLayered(raw) {
+    var attempts = [];
+    var text = String(raw).trim();
+    attempts.push(text);
+    try { attempts.push(b64decodeUtf8(text)); } catch (e) { /* not base64 */ }
+    try { attempts.push(decodeURIComponent(escape(atob(text)))); } catch (e) { /* not latin1 b64 */ }
+
+    for (var i = 0; i < attempts.length; i++) {
+      var value = tryParseJson(attempts[i]);
+      if (value !== undefined) {
+        var depth = 0;
+        while (typeof value === 'string' && depth < 3) {
+          var inner = tryParseJson(value);
+          if (inner === undefined) break;
+          value = inner;
+          depth++;
+        }
+        if (value && typeof value === 'object') return value;
+      }
+    }
+    throw {
+      title: 'Could not parse the realm response',
+      detail: text.slice(0, 500)
+    };
+  }
+
+  function tryParseJson(s) {
+    if (typeof s !== 'string') return undefined;
+    var t = s.trim();
+    if (!t) return undefined;
+    var firstCh = t.charAt(0);
+    if (firstCh !== '{' && firstCh !== '[' && firstCh !== '"') return undefined;
+    try { return JSON.parse(t); } catch (e) { return undefined; }
+  }
+
+  async function fetchRealm() {
+    var data = b64encodeUtf8(CONFIG.pkgPath + ':json');
+    var body = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'abci_query',
+      params: { path: 'vm/qrender', data: data }
+    };
+    var res;
+    try {
+      res = await fetch(CONFIG.rpc, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    } catch (e) {
+      var reason = (e && e.message) ? e.message : 'network request failed';
+      throw {
+        title: 'Cannot reach the chain',
+        detail: reason + '\n\nThe page is static and has no backend: it asks ' + CONFIG.rpc +
+                ' directly. Check the connection, or whether the node is up.'
+      };
+    }
+    if (!res.ok) {
+      throw { title: 'Cannot reach the chain', detail: 'HTTP ' + res.status + ' ' + res.statusText + ' from ' + CONFIG.rpc };
+    }
+    var payload;
+    try {
+      payload = await res.json();
+    } catch (e) {
+      throw { title: 'Cannot read the node response', detail: 'The response was not JSON.' };
+    }
+    var doc = unwrapQuery(payload);
+    if (!doc || !Array.isArray(doc.auctions)) {
+      throw {
+        title: 'Unexpected realm data',
+        detail: 'Expected an object with an "auctions" array. Got:\n' + JSON.stringify(doc).slice(0, 600)
+      };
+    }
+    return doc;
+  }
+
+  /* ------------------------------------------------------------- data shaping */
+  function normalise(doc) {
+    var auctions = doc.auctions.map(function (a) {
+      var bids = Array.isArray(a.bids) ? a.bids : [];
+      return {
+        id: Number(a.id),
+        seller: String(a.seller || ''),
+        title: String(a.title || ''),
+        description: String(a.description || ''),
+        reserve: numOr(a.reserve, 0),
+        bond: numOr(a.bond, doc.bond || CONFIG.defaultBond),
+        commitEnd: numOr(a.commitEnd, 0),
+        revealEnd: numOr(a.revealEnd, 0),
+        phase: String(a.phase || ''),
+        sold: !!a.sold,
+        settled: !!a.settled,
+        winner: a.winner ? String(a.winner) : '',
+        price: numOr(a.price, 0),
+        forfeited: numOr(a.forfeited, 0),
+        bids: bids.map(function (b) {
+          return {
+            bidder: String(b.bidder || ''),
+            commitment: String(b.commitment || ''),
+            revealed: !!b.revealed,
+            amount: b.amount == null ? null : numOr(b.amount, 0)
+          };
+        })
+      };
+    });
+    return {
+      now: numOr(doc.now, Math.floor(Date.now() / 1000)),
+      bond: numOr(doc.bond, CONFIG.defaultBond),
+      auctions: auctions
+    };
+  }
+
+  function numOr(v, fallback) {
+    var n = typeof v === 'number' ? v : parseInt(String(v == null ? '' : v), 10);
+    return isFinite(n) ? n : fallback;
+  }
+
+  function signature(auctions) {
+    return auctions.map(function (a) {
+      return a.id + ':' + a.settled + ':' + a.sold + ':' + a.bids.length + ':' +
+        a.bids.filter(function (b) { return b.revealed; }).length + ':' + a.reserve +
+        ':' + a.commitEnd + ':' + a.revealEnd;
+    }).join('|');
+  }
+
+  function applyData(doc) {
+    var clean = normalise(doc);
+    var before = signature(state.auctions);
+    state.offset = clean.now - Math.floor(Date.now() / 1000);
+    state.bond = clean.bond;
+    state.auctions = clean.auctions;
+    state.byId = {};
+    clean.auctions.forEach(function (a) { state.byId[a.id] = a; });
+    state.status = 'ok';
+    state.error = null;
+    state.fetchedAt = Date.now();
+    return before !== signature(state.auctions);
+  }
+
+  function setError(err) {
+    state.status = 'error';
+    state.error = {
+      title: err && err.title ? err.title : 'Cannot reach the chain',
+      detail: err && err.detail ? String(err.detail) : String(err && err.message ? err.message : err)
+    };
+  }
+
+  /* --------------------------------------------------------------- persistence */
+  function draftKey(id) {
+    var acct = state.address || 'anon';
+    return 'gavel.draft:' + CONFIG.pkgPath + ':' + id + ':' + acct;
+  }
+
+  function saveDraft(id, draft) {
+    try {
+      localStorage.setItem(draftKey(id), JSON.stringify({
+        account: state.address, amount: draft.amount, salt: draft.salt, commitment: draft.commitment
+      }));
+    } catch (e) { /* private mode / quota: not fatal */ }
+  }
+
+  function loadDraft(id) {
+    try {
+      var raw = localStorage.getItem(draftKey(id));
+      if (!raw) return null;
+      var d = JSON.parse(raw);
+      return (d && typeof d === 'object') ? d : null;
+    } catch (e) { return null; }
+  }
+
+  function saveAddress(addr) {
+    try { localStorage.setItem('gavel.account', addr || ''); } catch (e) {}
+  }
+
+  function loadAddress() {
+    try { return localStorage.getItem('gavel.account') || ''; } catch (e) { return ''; }
+  }
+
+  /* ---------------------------------------------------------------- rendering */
+  var app = null;
+
+  function pillHtml(ph, cls) {
+    return '<span class="pill pill--' + esc(ph) + (cls ? ' ' + cls : '') + '">' + esc(phaseLabel(ph)) + '</span>';
+  }
+
+  function renderIndex() {
+    var now = chainNow();
+    var auctions = state.auctions.slice().sort(function (a, b) { return b.id - a.id; });
+
+    var html = '';
+    html += '<p class="lede">Bids are sealed before they are known. A commitment is a hash; ' +
+            'the amount stays private until the window closes, and the winner pays the second-highest bid.</p>';
+    html += '<p class="sub">Public chains have no secrets, so an open auction is a race — the last bidder ' +
+            'sees everyone else\u2019s maximum. Gavel removes the race instead of trying to win it.</p>';
+
+    html += '<div class="section">';
+    html += '<div class="section-head"><h2>Auctions</h2><span class="hair"></span>' +
+            '<span class="count">' + auctions.length + ' total</span></div>';
+
+    if (!auctions.length) {
+      html += '<div class="empty">No auctions have been opened in this realm yet.</div>';
+    } else {
+      html += '<div class="ledger">';
+      html += '<div class="row-head" aria-hidden="true">' +
+                '<span>item</span><span>phase</span><span>reserve</span>' +
+                '<span>sealed</span><span>revealed</span><span>time left</span>' +
+              '</div>';
+      auctions.forEach(function (a) {
+        var ph = phaseOf(a, now);
+        var end = deadlineFor(a, ph);
+        var left = end ? fmtCountdown(end - now) : '—';
+        var sealed = a.bids.length;
+        var revealed = a.bids.filter(function (b) { return b.revealed; }).length;
+        var closed = end && (end - now) <= 0;
+        var urgent = end && (end - now) > 0 && (end - now) <= 300;
+        html += '<a class="row" href="#/auction/' + a.id + '">' +
+                  '<span class="col-item">' +
+                    '<span class="row-title">' + esc(a.title || 'Untitled auction') + '</span>' +
+                    '<span class="row-sub">#' + a.id + ' \u00b7 seller ' + esc(shortAddr(a.seller)) + '</span>' +
+                  '</span>' +
+                  '<span class="col-phase">' + pillHtml(ph, 'js-pill') .replace('class="pill', 'data-aid="' + a.id + '" class="pill') + '</span>' +
+                  '<span class="col-num"><span class="k">reserve</span>' +
+                    '<span class="v">' + fmtGnot(a.reserve) + '<i>GNOT</i></span></span>' +
+                  '<span class="col-num"><span class="k">sealed</span><span class="v">' + sealed + '</span></span>' +
+                  '<span class="col-num"><span class="k">revealed</span><span class="v">' + revealed + '</span></span>' +
+                  '<span class="col-time"><span class="v js-left' + (closed ? ' is-closed' : (urgent ? ' is-urgent' : '')) + '" data-aid="' + a.id + '">' +
+                    esc(left) + '</span><span class="k js-left-label" data-aid="' + a.id + '">' + esc(leftLabel(a, ph)) + '</span></span>' +
+                '</a>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+
+    html += howItWorksHtml();
+    return html;
+  }
+
+  function howItWorksHtml() {
+    return '' +
+      '<div class="section">' +
+        '<div class="section-head"><h2>How a bid works</h2><span class="hair"></span></div>' +
+        '<div class="step">' +
+          '<div class="step-head"><span class="step-num">1</span><h3>Seal</h3></div>' +
+          '<p class="step-copy">Send <code>sha256(id|bidder|amount|salt)</code> plus a fixed bond. ' +
+          'The bond is the same for every bidder, because a deposit sized to the bid would publish the bid.</p>' +
+        '</div>' +
+        '<div class="step">' +
+          '<div class="step-head"><span class="step-num">2</span><h3>Reveal</h3></div>' +
+          '<p class="step-copy">After the commit window closes, publish the amount and the salt and escrow ' +
+          'the amount in the same call. The chain rebuilds the hash and compares it byte for byte. ' +
+          'A commitment that is never opened forfeits its bond to the seller.</p>' +
+        '</div>' +
+        '<div class="step">' +
+          '<div class="step-head"><span class="step-num">3</span><h3>Settle</h3></div>' +
+          '<p class="step-copy">Anyone can settle once the reveal window has passed: the highest revealed bid ' +
+          'above the reserve wins, and it pays the second-highest. Bidding your true value is therefore safe.</p>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderDetail(id) {
+    var a = state.byId[id];
+    if (!a) {
+      return '<a class="backlink" href="#/">\u2190 all auctions</a>' +
+             '<div class="errbox"><h2>Auction #' + esc(id) + ' is not in the realm</h2>' +
+             '<p>It may never have existed, or the realm may have been reset. Going back shows what the chain ' +
+             'actually holds right now.</p><a class="btn btn--ghost" href="#/">Back to the list</a></div>';
+    }
+
+    var now = chainNow();
+    var ph = phaseOf(a, now);
+    var revealed = a.bids.filter(function (b) { return b.revealed; });
+    var end = deadlineFor(a, ph);
+    var left = end ? fmtCountdown(end - now) : (ph === 'settling' ? 'awaited' : 'settled');
+
+    var h = '';
+    h += '<a class="backlink" href="#/">\u2190 all auctions</a>';
+    h += '<div class="detail-head">';
+    h += '<h1 class="detail-title">' + esc(a.title || 'Untitled auction') + '</h1>';
+    h += '<div class="detail-meta">' +
+           '<span class="js-pill" data-aid="' + a.id + '">' + pillHtml(ph) + '</span>' +
+           '<span class="sep">|</span>' +
+           '<span>auction #' + a.id + '</span>' +
+         '</div>';
+    if (a.description) h += '<p class="detail-desc">' + esc(a.description) + '</p>';
+    h += '</div>';
+
+    // facts
+    h += '<div class="facts">';
+    h += fact('seller', esc(shortAddr(a.seller)), '');
+    h += fact('reserve', fmtGnot(a.reserve) + ' <small>GNOT</small>', 'lead');
+    h += fact('bond', fmtGnot(a.bond) + ' <small>GNOT</small>', '');
+    h += fact('commits close', esc(fmtDateTime(a.commitEnd)), '');
+    h += fact('reveals close', esc(fmtDateTime(a.revealEnd)), '');
+    h += '<div class="fact"><span class="k">' + esc(leftLabel(a, ph)) + '</span>' +
+           '<span class="v lead js-left" data-aid="' + a.id + '">' + esc(left) + '</span></div>';
+    h += '</div>';
+
+    // result
+    if (a.settled) {
+      h += '<div class="result-card">';
+      h += '<h3>Result</h3>';
+      if (a.sold) {
+        h += '<p class="result-line">Sold to <span class="mono">' + esc(shortAddr(a.winner)) + '</span> for ' +
+             '<span class="money">' + fmtGnot(a.price) + ' GNOT</span></p>';
+      } else {
+        h += '<p class="result-line">Unsold — no revealed bid reached the reserve of ' +
+             '<span class="money">' + fmtGnot(a.reserve) + ' GNOT</span></p>';
+      }
+      if (a.forfeited > 0) {
+        h += '<p class="why">Unrevealed commitments forfeited <strong>' + fmtGnot(a.forfeited) +
+             ' GNOT</strong> in bonds to the seller.</p>';
+      }
+      h += '<p class="why"><strong>Why the winner paid the second-highest bid.</strong> ' +
+           'This is a second-price (Vickrey) auction: the highest revealed bid above the reserve wins, but it ' +
+           'pays the next-highest eligible bid — or the reserve itself when only one bid qualified. So the ' +
+           'winner never pays more than it said it would, and shading a bid only loses auctions it would have ' +
+           'won. With that rule, bidding your true value is the best available strategy, which is what makes ' +
+           'the sealed amounts meaningful in the first place.</p>';
+      h += '</div>';
+    }
+
+    // sealed commitments
+    h += '<div class="section">';
+    h += '<div class="section-head"><h2>Sealed commitments</h2><span class="hair"></span>' +
+         '<span class="count">' + a.bids.length + '</span></div>';
+    if (!a.bids.length) {
+      h += '<div class="empty">Nobody has committed a bid to this auction.</div>';
+    } else {
+      h += '<div class="tablewrap"><table><thead><tr>' +
+             '<th>bidder</th><th>commitment</th><th>state</th></tr></thead><tbody>';
+      a.bids.forEach(function (b) {
+        var isWinner = a.settled && a.sold && b.bidder === a.winner;
+        h += '<tr>' +
+               '<td class="mono">' + esc(shortAddr(b.bidder)) + (isWinner ? '<span class="tag-winner">winner</span>' : '') + '</td>' +
+               '<td class="mono"><span title="' + esc(b.commitment) + '">' + esc(String(b.commitment).slice(0, 16)) + '\u2026</span></td>' +
+               '<td class="' + (b.revealed ? 'state-revealed' : 'state-sealed') + '">' +
+                 (b.revealed ? 'revealed' : 'sealed') + '</td>' +
+             '</tr>';
+      });
+      h += '</tbody></table></div>';
+      h += '<p class="sub" style="margin:14px 0 0;font-size:12.5px">A commitment is the hash itself. ' +
+           'The bid behind it is not recoverable from this page' +
+           (a.settled ? ': the owner of an unopened commitment is known, its amount is not.' :
+            (ph === 'committing' ? ' until the commit window closes.' : '.')) + '</p>';
+    }
+    h += '</div>';
+
+    // revealed bids
+    if (revealed.length) {
+      h += '<div class="section">';
+      h += '<div class="section-head"><h2>Revealed bids</h2><span class="hair"></span>' +
+           '<span class="count">' + revealed.length + '</span></div>';
+      h += '<div class="tablewrap"><table><thead><tr>' +
+             '<th>bidder</th><th class="num">bid</th><th>note</th></tr></thead><tbody>';
+      revealed.slice().sort(function (x, y) { return (y.amount || 0) - (x.amount || 0); }).forEach(function (b) {
+        var note = '';
+        if (a.settled && a.sold && b.bidder === a.winner) note = 'winner';
+        if ((b.amount || 0) < a.reserve) note = 'below reserve';
+        h += '<tr>' +
+               '<td class="mono">' + esc(shortAddr(b.bidder)) + '</td>' +
+               '<td class="num">' + fmtGnot(b.amount || 0) + ' <span style="color:var(--faint);font-size:11px">GNOT</span></td>' +
+               '<td>' + (note ? '<span class="' + (note === 'winner' ? 'tag-winner' : 'tag-below') + '"' +
+                          (note === 'winner' ? ' style="margin-left:0"' : '') + '>' + note + '</span>' : '') + '</td>' +
+             '</tr>';
+      });
+      h += '</tbody></table></div>';
+      h += '</div>';
+    }
+
+    // bid flow
+    h += '<div class="section" id="bid">';
+    h += '<div class="section-head"><h2>Take part</h2><span class="hair"></span>' +
+         '<span class="count">auction #' + a.id + '</span></div>';
+    if (a.settled) {
+      h += '<div class="step is-locked"><div class="step-head"><span class="step-num">\u2013</span>' +
+           '<h3>Bidding is closed</h3></div><p class="step-copy" style="margin-bottom:0">' +
+           'This auction has been settled. Nothing further can be committed, revealed or settled.</p></div>';
+    } else {
+      h += accountFieldHtml();
+      h += stepCommitHtml(a, ph);
+      h += stepRevealHtml(a, ph, revealed);
+      h += stepSettleHtml(a, ph);
+    }
+    h += '</div>';
+
+    // verify
+    h += '<div class="section">' +
+           '<div class="section-head"><h2>Verify it yourself</h2><span class="hair"></span></div>' +
+           '<ul class="verify-list">' +
+             '<li>The chain rebuilds <code>sha256("' + a.id + '|&lt;bidder&gt;|&lt;amount&gt;|&lt;salt&gt;")</code> ' +
+             'on every reveal and compares it to the stored commitment, byte for byte.</li>' +
+             '<li>The winner is the highest revealed bid that clears the reserve.</li>' +
+             '<li>The price is the second-highest such bid, or the reserve when only one qualified.</li>' +
+             '<li>An unopened commitment pays its bond to the seller; after settlement the realm holds zero.</li>' +
+           '</ul>' +
+         '</div>';
+
+    return h;
+  }
+
+  function fact(k, v, cls) {
+    return '<div class="fact"><span class="k">' + esc(k) + '</span>' +
+           '<span class="v ' + (cls || '') + '">' + v + '</span></div>';
+  }
+
+  function accountFieldHtml() {
+    var fromWallet = !!(window.adena || window.keplr || window.gnoWallet);
+    return '' +
+      '<div class="step">' +
+        '<div class="step-head"><span class="step-num">0</span><h3>Your address</h3>' +
+          '<span class="step-state' + (isAddress(state.address) ? ' is-open' : '') + '">' +
+            (isAddress(state.address) ? 'set' : 'required to build the hash') + '</span></div>' +
+        '<p class="step-copy">The commitment is bound to your address — the same key must commit and reveal. ' +
+        'Paste the address you will sign with.</p>' +
+        '<div class="fields">' +
+          '<div class="field field-wide">' +
+            '<label for="acct">address (g1\u2026)</label>' +
+            '<div class="salt-row">' +
+              '<input id="acct" type="text" spellcheck="false" autocomplete="off" ' +
+                'placeholder="g1\u2026" value="' + esc(state.address) + '">' +
+              (fromWallet ? '<button class="inline-btn" id="acct-wallet" type="button">from wallet</button>' : '') +
+            '</div>' +
+            '<span class="hint" id="acct-hint">A Gno address is 40 characters: g1 followed by 38.</span>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function stepCommitHtml(a, ph) {
+    var open = ph === 'committing';
+    var h = '';
+    h += '<div class="step' + (open ? '' : ' is-locked') + '" id="step-commit">';
+    h += '<div class="step-head"><span class="step-num">1</span><h3>Seal a bid</h3>' +
+         '<span class="step-state' + (open ? ' is-open' : '') + '">' +
+           (open ? 'open now' : 'commit window closed') + '</span></div>';
+    h += '<p class="step-copy">Commit sends only a hash and a fixed ' + fmtGnot(a.bond) + ' GNOT bond. ' +
+         'The amount and the salt stay off-chain until you reveal them.</p>';
+
+    h += '<div class="fields">';
+    h += '<div class="field"><label for="c-amount">your bid (GNOT)</label>' +
+           '<input id="c-amount" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" placeholder="0.0"' +
+           (open ? '' : ' disabled') + '>' +
+           '<span class="hint">reserve is ' + fmtGnot(a.reserve) + ' GNOT — a bid below it can never win</span></div>';
+    h += '<div class="field"><label for="c-salt">salt</label>' +
+           '<div class="salt-row">' +
+             '<input id="c-salt" type="text" spellcheck="false" autocomplete="off"' + (open ? '' : ' disabled') + '>' +
+             '<button class="inline-btn" id="c-salt-new" type="button"' + (open ? '' : ' disabled') + '>new</button>' +
+           '</div>' +
+           '<span class="hint">random, 16 characters, not recoverable on chain</span></div>';
+    h += '</div>';
+
+    h += '<p class="warn">Keep this salt. It is the only way to open the bid later — without it the ' +
+         'commitment cannot be revealed and the bond is forfeited to the seller.</p>';
+
+    h += '<div class="out">' +
+           '<div class="out-label">commitment (sha256, lowercase hex)</div>' +
+           '<div class="out-value"><code id="c-hash">\u2014</code>' +
+             '<button class="inline-btn" type="button" data-copy="c-hash">copy</button></div>' +
+           '<div class="out-pre">preimage: <code id="c-pre">\u2014</code></div>' +
+         '</div>';
+
+    h += '<div class="actions">' +
+           (hasWallet()
+             ? '<button class="btn" id="c-send" type="button" disabled>Commit with wallet</button>'
+             : '') +
+           '<button class="btn btn--ghost" type="button" data-copy="c-cli">copy CLI command</button>' +
+           '<span class="hint" id="c-note"></span>' +
+         '</div>';
+
+    h += '<div class="cli"><div class="cli-head"><span>' + (hasWallet() ? 'or from a terminal' : 'from a terminal') + '</span>' +
+         '<button class="inline-btn" type="button" data-copy="c-cli">copy</button></div>' +
+         '<pre class="cmd" id="c-cli">' + esc(cliCommit(a)) + '</pre></div>';
+
+    h += '<div id="c-result" class="txout"></div>';
+    h += '</div>';
+    return h;
+  }
+
+  function stepRevealHtml(a, ph, revealed) {
+    var open = ph === 'revealing';
+    var mine = state.address ? a.bids.filter(function (b) { return b.bidder === state.address; })[0] : null;
+    var h = '';
+    h += '<div class="step' + (open ? '' : ' is-locked') + '" id="step-reveal">';
+    h += '<div class="step-head"><span class="step-num">2</span><h3>Open the bid</h3>' +
+         '<span class="step-state' + (open ? ' is-open' : '') + '">' +
+           (open ? 'open now' : (ph === 'committing' ? 'opens when commits close' : 'reveal window closed')) +
+         '</span></div>';
+    h += '<p class="step-copy">Reveal publishes the amount and the salt and escrows the amount in the same call. ' +
+         'The hash below is rebuilt from your inputs — compare it with the commitment the chain holds before you send.</p>';
+
+    h += '<div class="fields">';
+    h += '<div class="field"><label for="r-amount">your bid (GNOT)</label>' +
+           '<input id="r-amount" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" placeholder="0.0"' +
+           (open ? '' : ' disabled') + '></div>';
+    h += '<div class="field"><label for="r-salt">salt</label>' +
+           '<input id="r-salt" type="text" spellcheck="false" autocomplete="off"' + (open ? '' : ' disabled') + '></div>';
+    h += '</div>';
+
+    h += '<div class="out">' +
+           '<div class="out-label">recomputed commitment</div>' +
+           '<div class="out-value"><code id="r-hash">\u2014</code>' +
+             '<button class="inline-btn" type="button" data-copy="r-hash">copy</button></div>' +
+           '<div class="out-pre">preimage: <code id="r-pre">\u2014</code></div>' +
+         '</div>';
+
+    h += '<div class="verdict" id="r-verdict" data-state="empty">Enter the amount and salt to check them ' +
+         'against the commitment recorded on chain.</div>';
+
+    h += '<div class="actions">' +
+           (hasWallet()
+             ? '<button class="btn" id="r-send" type="button" disabled>Reveal with wallet</button>'
+             : '') +
+           '<button class="btn btn--ghost" type="button" data-copy="r-cli">copy CLI command</button>' +
+         '</div>';
+
+    h += '<div class="cli"><div class="cli-head"><span>' + (hasWallet() ? 'or from a terminal' : 'from a terminal') + '</span>' +
+         '<button class="inline-btn" type="button" data-copy="r-cli">copy</button></div>' +
+         '<pre class="cmd" id="r-cli">' + esc(cliReveal(a)) + '</pre></div>';
+
+    h += '<div id="r-result" class="txout"></div>';
+    h += '</div>';
+    return h;
+  }
+
+  function stepSettleHtml(a, ph) {
+    var open = ph === 'settling';
+    var h = '';
+    h += '<div class="step' + (open ? '' : ' is-locked') + '" id="step-settle">';
+    h += '<div class="step-head"><span class="step-num">3</span><h3>Settle</h3>' +
+         '<span class="step-state' + (open ? ' is-open' : '') + '">' +
+           (open ? 'open now' : 'after the reveal window') + '</span></div>';
+    h += '<p class="step-copy">Anyone can settle. What each party is owed follows from the bids alone, so it ' +
+         'does not matter who sends the transaction — the highest revealed bid wins and pays the second-highest.</p>';
+    h += '<div class="actions">' +
+           (hasWallet()
+             ? '<button class="btn" id="s-send" type="button"' + (open ? '' : ' disabled') + '>Settle with wallet</button>'
+             : '') +
+           '<button class="btn btn--ghost" type="button" data-copy="s-cli">copy CLI command</button>' +
+         '</div>';
+    h += '<div class="cli"><div class="cli-head"><span>' + (hasWallet() ? 'or from a terminal' : 'from a terminal') + '</span>' +
+         '<button class="inline-btn" type="button" data-copy="s-cli">copy</button></div>' +
+         '<pre class="cmd" id="s-cli">' + esc(cliSettle(a)) + '</pre></div>';
+    h += '<div id="s-result" class="txout"></div>';
+    h += '</div>';
+    return h;
+  }
+
+  function renderError() {
+    var e = state.error || { title: 'Cannot reach the chain', detail: '' };
+    var h = '';
+    h += '<div class="errbox">';
+    h += '<h2>' + esc(e.title) + '</h2>';
+    h += '<p>The page is static: it reads this realm through <code>abci_query</code> on ' +
+         esc(CONFIG.rpc) + ' and nothing else. Until that call succeeds there is no auction data to show.</p>';
+    h += '<pre>' + esc(e.detail) + '</pre>';
+    h += '<div class="actions">' +
+           '<button class="btn" type="button" id="retry">Try again</button>' +
+           '<button class="btn btn--ghost" type="button" id="retry-demo">Use sample data</button>' +
+         '</div>';
+    h += '<p class="meta" style="margin-top:16px">Realm <code>' + esc(CONFIG.pkgPath) + '</code> · ' +
+         'Method <code>abci_query</code> · path <code>vm/qrender</code> · data <code>pkgpath:json</code></p>';
+    h += '</div>';
+    return h;
+  }
+
+  /* ----------------------------------------------------------------- cli text */
+  function shellArg(s) {
+    var v = String(s == null ? '' : s);
+    if (/^[A-Za-z0-9._|:@\/+=,-]+$/.test(v) && v !== '') return v;
+    return "'" + v.replace(/'/g, "'\\''") + "'";
+  }
+
+  function cliCall(fn, args, sendUgot) {
+    var parts = ['gnokey maketx call', '-pkgpath ' + CONFIG.pkgPath, '-func ' + fn];
+    for (var i = 0; i < args.length; i++) parts.push('-args ' + shellArg(args[i]));
+    if (sendUgot) parts.push('-send ' + sendUgot + 'ugnot');
+    parts.push('-gas-fee ' + CONFIG.gasFee);
+    parts.push('-gas-wanted ' + CONFIG.gasWanted);
+    parts.push('-broadcast', '-chainid ' + CONFIG.chainId, '-remote ' + CONFIG.rpc, '<keyname>');
+    return parts.join(' ');
+  }
+
+  function cliCommit(a) {
+    var amountUgot = toUgot($('#c-amount') ? $('#c-amount').value : '') || '<amount in ugnot>';
+    var salt = $('#c-salt') && $('#c-salt').value ? $('#c-salt').value : '<salt>';
+    var hash = $('#c-hash') && $('#c-hash').textContent && $('#c-hash').textContent !== '\u2014'
+      ? $('#c-hash').textContent : '<commitment>';
+    void amountUgot; void salt;
+    return cliCall('CommitBid', [String(a.id), hash], String(a.bond || state.bond));
+  }
+
+  function cliReveal(a) {
+    var amountUgot = toUgot($('#r-amount') ? $('#r-amount').value : '') || '<amount in ugnot>';
+    var salt = ($('#r-salt') && $('#r-salt').value) || '<salt>';
+    return cliCall('RevealBid', [String(a.id), amountUgot, salt], amountUgot);
+  }
+
+  function cliSettle(a) {
+    return cliCall('Settle', [String(a.id)], null);
+  }
+
+  /* ------------------------------------------------------------------- render */
+  function render() {
+    if (!app) return;
+    var html;
+    if (state.status === 'loading') {
+      html = '<div class="loading"><span>reading the realm from ' + esc(CONFIG.rpc) + '\u2026</span></div>';
+    } else if (state.status === 'error') {
+      html = renderError();
+    } else if (state.view === 'detail') {
+      html = renderDetail(state.viewId);
+    } else {
+      html = renderIndex();
+    }
+    app.innerHTML = html;
+    updateChainChrome();
+    if (state.view === 'detail' && state.status === 'ok') wireDetail(state.viewId);
+    if (state.status === 'error') {
+      var retry = $('#retry');
+      if (retry) retry.addEventListener('click', function () { load(true); });
+      var demo = $('#retry-demo');
+      if (demo) demo.addEventListener('click', function () { useSampleData(); });
+    }
+    bindCopyButtons();
+    updateLive();
+  }
+
+  function updateChainChrome() {
+    var dot = $('#chain-dot');
+    var statusEl = $('#chain-status');
+    if (!dot || !statusEl) return;
+    dot.className = 'dot' + (state.status === 'ok' ? ' is-ok' : state.status === 'error' ? ' is-err' : ' is-loading');
+    if (state.status === 'ok') {
+      statusEl.textContent = 'realm read · ' + timeAgo(state.fetchedAt);
+      statusEl.style.color = 'var(--faint)';
+      statusEl.title = 'Last successful read at ' + new Date(state.fetchedAt).toLocaleTimeString();
+    } else if (state.status === 'error') {
+      statusEl.textContent = 'chain unreachable';
+      statusEl.style.color = 'var(--red)';
+      statusEl.title = state.error ? state.error.title : '';
+    } else {
+      statusEl.textContent = 'connecting';
+      statusEl.style.color = 'var(--faint)';
+    }
+  }
+
+  function timeAgo(ts) {
+    if (!ts) return 'never';
+    var s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (s < 5) return 'just now';
+    if (s < 60) return s + 's ago';
+    var m = Math.floor(s / 60);
+    return m + 'm ago';
+  }
+
+  /* --------------------------------------------------------------------- live */
+  function updateLive() {
+    var now = chainNow();
+
+    $$('[data-aid].js-left').forEach(function (el) {
+      var a = state.byId[Number(el.getAttribute('data-aid'))];
+      if (!a) return;
+      var ph = phaseOf(a, now);
+      var end = deadlineFor(a, ph);
+      if (!end) {
+        el.textContent = ph === 'settling' ? 'awaited' : 'settled';
+        el.classList.remove('is-urgent');
+        el.classList.add('is-closed');
+        return;
+      }
+      var remaining = end - now;
+      el.textContent = fmtCountdown(remaining);
+      el.classList.toggle('is-closed', remaining <= 0);
+      el.classList.toggle('is-urgent', remaining > 0 && remaining <= 300);
+    });
+
+    $$('[data-aid].js-left-label').forEach(function (el) {
+      var a = state.byId[Number(el.getAttribute('data-aid'))];
+      if (!a) return;
+      el.textContent = leftLabel(a, phaseOf(a, now));
+    });
+
+    $$('.js-pill').forEach(function (el) {
+      var a = state.byId[Number(el.getAttribute('data-aid'))];
+      if (!a) return;
+      var ph = phaseOf(a, now);
+      el.innerHTML = pillHtml(ph);
+    });
+
+    if (state.status === 'ok' && state.fetchedAt && Date.now() - state.fetchedAt > 5000) {
+      var s = $('#chain-status');
+      if (s) s.textContent = 'realm read · ' + timeAgo(state.fetchedAt);
+    }
+  }
+
+  /* ------------------------------------------------------------- copy buttons */
+  function bindCopyButtons() {
+    $$('[data-copy]').forEach(function (btn) {
+      if (btn.__bound) return;
+      btn.__bound = true;
+      btn.addEventListener('click', function () {
+        var id = btn.getAttribute('data-copy');
+        var target = document.getElementById(id);
+        if (!target) return;
+        var text = target.tagName === 'PRE' ? target.textContent : target.textContent;
+        copyText(text).then(function (ok) {
+          var prev = btn.textContent;
+          btn.textContent = ok ? 'copied' : 'press \u2318C';
+          setTimeout(function () { btn.textContent = prev; }, 1400);
+        });
+      });
+    });
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () {
+        return legacyCopy(text);
+      });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+
+  function legacyCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'readonly');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  /* --------------------------------------------------------------- wallet bits */
+  function hasWallet() { return typeof window.adena === 'object' && window.adena !== null; }
+
+  async function walletAccount() {
+    if (!hasWallet()) return null;
+    var res;
+    try {
+      res = await window.adena.GetAccount();
+    } catch (e) {
+      return { error: (e && e.message) ? e.message : 'the wallet refused GetAccount' };
+    }
+    if (!res || typeof res !== 'object') return { error: 'unexpected GetAccount response' };
+    var addr = (res.data && res.data.address) || (res.data && res.data.addresses && res.data.addresses[0]) || res.address;
+    if (typeof addr === 'string' && isAddress(addr)) return { address: addr };
+    if (res.code !== undefined && res.code !== 0) {
+      return { error: (res.message || 'the wallet returned code ' + res.code) };
+    }
+    return { error: 'the wallet did not return an address' };
+  }
+
+  // A single place that decides what a DoContract result means. Anything we do
+  // not positively recognise is reported as "not confirmed" with the raw reply.
+  function interpretTx(res) {
+    if (!res || typeof res !== 'object') {
+      return { state: 'unknown', message: 'The wallet returned no result.', raw: res };
+    }
+    var code = (res.code !== undefined) ? res.code : (res.data && res.data.code);
+    var status = res.status || (res.data && res.data.status);
+    var message = res.message || (res.data && (res.data.message || res.data.log)) || res.log || '';
+    var hash = (res.data && (res.data.hash || (res.data.deliverTx && res.data.deliverTx.hash))) || res.hash;
+
+    var ok = (code === 0) || (code === undefined && typeof status === 'string' && status.toLowerCase() === 'success');
+    if (ok) return { state: 'ok', hash: typeof hash === 'string' ? hash : '', message: message, raw: res };
+    if (code !== undefined) {
+      return { state: 'err', message: message || ('wallet returned code ' + code), raw: res };
+    }
+    if (typeof status === 'string' && /fail|error/i.test(status)) {
+      return { state: 'err', message: message || status, raw: res };
+    }
+    return { state: 'unknown', message: 'This response shape is not one this page recognises.', raw: res };
+  }
+
+  async function doContract(value) {
+    var res = await window.adena.DoContract({
+      messages: [{ type: '/vm.m_call', value: value }],
+      gasFee: CONFIG.gasFee,
+      gasWanted: CONFIG.gasWanted,
+      memo: ''
+    });
+    return interpretTx(res);
+  }
+
+  function reportTx(container, outcome, what, extra) {
+    if (!container) return;
+    container.innerHTML = '';
+    container.className = 'txout';
+    if (outcome.state === 'ok') {
+      container.classList.add('ok');
+      var line = document.createElement('span');
+      line.className = 'line';
+      line.textContent = 'The wallet reported success for ' + what + '.';
+      container.appendChild(line);
+      if (outcome.hash) {
+        var h = document.createElement('span');
+        h.className = 'line mono';
+        h.style.fontSize = '12px';
+        h.style.wordBreak = 'break-all';
+        h.textContent = 'tx ' + outcome.hash;
+        container.appendChild(h);
+      }
+      var warn = document.createElement('span');
+      warn.className = 'line';
+      warn.style.color = 'var(--muted)';
+      warn.style.fontSize = '12.5px';
+      warn.style.marginTop = '6px';
+      warn.textContent = 'A broadcast is not a state change: the realm updates only once this is included in a block. Reload in a moment to see the new state' +
+        (extra ? ' — ' + extra : '') + '.';
+      container.appendChild(warn);
+      if (outcome.message) {
+        var m = document.createElement('span');
+        m.className = 'line';
+        m.style.color = 'var(--muted)';
+        m.style.fontSize = '12px';
+        m.textContent = outcome.message;
+        container.appendChild(m);
+      }
+    } else if (outcome.state === 'err') {
+      container.classList.add('err');
+      var e1 = document.createElement('span');
+      e1.className = 'line';
+      e1.textContent = 'Not confirmed: ' + (outcome.message || 'the wallet reported a failure') + '.';
+      container.appendChild(e1);
+      var raw1 = document.createElement('pre');
+      raw1.textContent = pretty(outcome.raw);
+      container.appendChild(raw1);
+    } else {
+      container.classList.add('pending');
+      var u1 = document.createElement('span');
+      u1.className = 'line';
+      u1.textContent = (outcome.message || 'Unrecognised wallet response.') +
+        ' Treat this as NOT sent and check the wallet before retrying.';
+      container.appendChild(u1);
+      var raw2 = document.createElement('pre');
+      raw2.textContent = pretty(outcome.raw);
+      container.appendChild(raw2);
+    }
+  }
+
+  function pretty(v) {
+    try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
+  }
+
+  /* ------------------------------------------------------------- detail wiring */
+  function wireDetail(id) {
+    var a = state.byId[id];
+    if (!a) return;
+
+    var acct = $('#acct');
+    if (acct) {
+      acct.addEventListener('input', function () {
+        var wasValid = isAddress(state.address);
+        state.address = acct.value.trim();
+        saveAddress(state.address);
+        var ok = isAddress(state.address);
+        var hint = $('#acct-hint');
+        if (hint) {
+          hint.textContent = ok ? 'address accepted — the hash is bound to it'
+            : 'A Gno address is 40 characters: g1 followed by 38.';
+          hint.style.color = ok ? 'var(--green)' : (state.address ? 'var(--red)' : 'var(--faint)');
+        }
+        var badge = acct.closest('.step').querySelector('.step-state');
+        if (badge) {
+          badge.textContent = ok ? 'set' : 'required to build the hash';
+          badge.classList.toggle('is-open', ok);
+        }
+        if (wasValid !== ok) refreshRevealVerdict();
+        recomputeCommit();
+        recomputeReveal();
+      });
+      var wb = $('#acct-wallet');
+      if (wb) {
+        wb.addEventListener('click', async function () {
+          var r = await walletAccount();
+          if (r && r.address) {
+            state.address = r.address;
+            saveAddress(r.address);
+            acct.value = r.address;
+            acct.dispatchEvent(new Event('input'));
+          } else {
+            acct.setAttribute('placeholder', (r && r.error) ? r.error : 'wallet unavailable');
+          }
+        });
+      }
+    }
+
+    // ---- commit step
+    var cAmount = $('#c-amount');
+    var cSalt = $('#c-salt');
+    var draft = loadDraft(id);
+    if (draft) {
+      if (draft.amount && cAmount && !cAmount.disabled) cAmount.value = draft.amount;
+      if (draft.salt && cSalt && !cSalt.disabled) cSalt.value = draft.salt;
+    }
+    if (cSalt && !cSalt.value) cSalt.value = '';
+
+    var newSalt = $('#c-salt-new');
+    if (newSalt) {
+      newSalt.addEventListener('click', function () {
+        if (cSalt) { cSalt.value = saltGen(); cSalt.dispatchEvent(new Event('input')); }
+      });
+    }
+    // A freshly generated salt on first open, so the field is never empty.
+    if (cSalt && !cSalt.value && cSalt.disabled === false) {
+      cSalt.value = saltGen();
+    }
+
+    var debounce = null;
+    function queueRecompute() {
+      clearTimeout(debounce);
+      debounce = setTimeout(function () { recomputeCommit(); recomputeReveal(); }, 90);
+    }
+    if (cAmount) cAmount.addEventListener('input', queueRecompute);
+    if (cSalt) cSalt.addEventListener('input', queueRecompute);
+
+    // ---- reveal step
+    var rAmount = $('#r-amount');
+    var rSalt = $('#r-salt');
+    if (rAmount) rAmount.addEventListener('input', queueRecompute);
+    if (rSalt) rSalt.addEventListener('input', queueRecompute);
+
+    // Pre-fill the reveal step from the saved draft (same address, same bid).
+    if (draft) {
+      if (rAmount && draft.amount && !rAmount.disabled && !rAmount.value) rAmount.value = draft.amount;
+      if (rSalt && draft.salt && !rSalt.disabled && !rSalt.value) rSalt.value = draft.salt;
+    }
+
+    function addressIssue() {
+      if (!isAddress(state.address)) return 'Set your address first (step 0).';
+      if (state.address === a.seller) return 'The seller may not bid in its own auction.';
+      return '';
+    }
+
+    function bidOfMine() {
+      if (!isAddress(state.address)) return null;
+      return a.bids.filter(function (b) { return b.bidder === state.address; })[0] || null;
+    }
+
+    async function recomputeCommit() {
+      if (!cAmount || !cSalt) return;
+      var hashEl = $('#c-hash');
+      var preEl = $('#c-pre');
+      var sendBtn = $('#c-send');
+      var note = $('#c-note');
+      var amountRaw = cAmount.value.trim();
+      var salt = cSalt.value;
+      var amountUgot = toUgot(amountRaw);
+      var issues = [];
+
+      if (amountRaw === '') issues.push('');
+      else if (amountUgot === null) issues.push('That amount is not readable — digits and at most 6 decimals.');
+      else if (amountUgot === '0') issues.push('A bid must be greater than zero.');
+
+      if (addressIssue()) issues.push(addressIssue());
+      if (!salt) issues.push('A salt is required.');
+      else if (salt.length > 64) issues.push('The realm accepts a salt of at most 64 bytes.');
+
+      var mine = bidOfMine();
+      if (mine) issues.push('This address already committed to auction #' + a.id + '.');
+      if (a.bids.length >= 64) issues.push('This auction is full (64 commitments).');
+
+      var usable = amountUgot !== null && amountUgot !== '0' && !addressIssue() && salt && salt.length <= 64 && !mine;
+
+      if (!usable) {
+        if (hashEl) hashEl.textContent = '\u2014';
+        if (preEl) preEl.textContent = '\u2014';
+        if (sendBtn) sendBtn.disabled = true;
+        if (note) {
+          var msg = issues.filter(Boolean)[0] || '';
+          note.textContent = msg;
+          note.style.color = /already|may not|full/.test(msg) ? 'var(--red)' : 'var(--faint)';
+        }
+        updateCommitCli(a, null);
+        return;
+      }
+
+      if (amountUgot !== null && BigInt(amountUgot) < BigInt(a.reserve)) {
+        if (note) {
+          note.textContent = 'Below the reserve of ' + fmtGnot(a.reserve) + ' GNOT — this bid can never win.';
+          note.style.color = 'var(--amber)';
+        }
+      } else if (note) {
+        note.textContent = '';
+      }
+
+      var pre = preimage(a.id, state.address, amountUgot, salt);
+      if (preEl) preEl.textContent = pre;
+      var hash = await commitHash(a.id, state.address, amountUgot, salt);
+      if (hashEl) hashEl.textContent = hash;
+      updateCommitCli(a, hash);
+      saveDraft(id, { amount: amountRaw, salt: salt, commitment: hash });
+      if (sendBtn) sendBtn.disabled = !hasWallet();
+    }
+
+    function updateCommitCli(a, hash) {
+      var cliEl = $('#c-cli');
+      if (!cliEl) return;
+      cliEl.textContent = cliCall('CommitBid', [String(a.id), hash || '<commitment>'], String(a.bond || state.bond));
+    }
+
+    async function recomputeReveal() {
+      if (!rAmount || !rSalt) return;
+      var hashEl = $('#r-hash');
+      var preEl = $('#r-pre');
+      var verdict = $('#r-verdict');
+      var sendBtn = $('#r-send');
+      var amountRaw = rAmount.value.trim();
+      var salt = rSalt.value;
+      var amountUgot = toUgot(amountRaw);
+      var cliEl = $('#r-cli');
+
+      if (cliEl) {
+        cliEl.textContent = cliCall('RevealBid', [String(a.id), amountUgot || '<amount in ugnot>', salt || '<salt>'],
+          amountUgot || '<amount>');
+      }
+
+      var mine = bidOfMine();
+      var ready = amountUgot !== null && amountUgot !== '0' && salt && isAddress(state.address);
+
+      if (!ready) {
+        if (hashEl) hashEl.textContent = '\u2014';
+        if (preEl) preEl.textContent = '\u2014';
+        if (verdict) {
+          verdict.className = 'verdict';
+          verdict.dataset.state = 'empty';
+          verdict.textContent = !isAddress(state.address)
+            ? 'Set your address in step 0 to compare against the commitment on chain.'
+            : 'Enter the amount and salt to check them against the commitment recorded on chain.';
+        }
+        if (sendBtn) sendBtn.disabled = true;
+        return;
+      }
+
+      if (preEl) preEl.textContent = preimage(a.id, state.address, amountUgot, salt);
+      var hash = await commitHash(a.id, state.address, amountUgot, salt);
+      if (hashEl) hashEl.textContent = hash;
+
+      if (!verdict) return;
+      if (!mine) {
+        verdict.className = 'verdict';
+        verdict.dataset.state = 'none';
+        verdict.innerHTML = '<strong>No commitment on chain</strong>' +
+          '<span class="verdict-detail">This address has not committed to auction #' + a.id + '. ' +
+          'Revealing now would fail: the realm requires an existing commitment from the same address.</span>';
+      } else if (mine.commitment === hash) {
+        verdict.className = 'verdict is-match';
+        verdict.dataset.state = 'match';
+        verdict.innerHTML = '<strong>Match</strong>' +
+          '<span class="verdict-detail">The recomputed hash equals the commitment recorded on chain for ' +
+          esc(shortAddr(state.address)) + ': <code>' + esc(mine.commitment) + '</code></span>';
+      } else {
+        verdict.className = 'verdict is-mismatch';
+        verdict.dataset.state = 'mismatch';
+        verdict.innerHTML = '<strong>No match</strong>' +
+          '<span class="verdict-detail">On chain: <code>' + esc(mine.commitment) + '</code><br>' +
+          'From your inputs: <code>' + esc(hash) + '</code><br>' +
+          'A reveal with these values would be rejected. Check the amount (in GNOT, as you committed it), ' +
+          'the salt, and that the address above is the one that committed.</span>';
+      }
+
+      var ph = phaseOf(a, chainNow());
+      if (sendBtn) sendBtn.disabled = !hasWallet() || ph !== 'revealing' || mine.revealed;
+      if (mine.revealed && verdict.dataset.state === 'match') {
+        verdict.className = 'verdict is-match';
+        verdict.innerHTML = '<strong>Already revealed</strong>' +
+          '<span class="verdict-detail">This commitment has been opened on chain for ' +
+          fmtGnot(mine.amount || 0) + ' GNOT. The hash above still matches it.</span>';
+      }
+    }
+
+    function refreshRevealVerdict() { recomputeReveal(); }
+
+    // ---- commit submit
+    var cSend = $('#c-send');
+    if (cSend) {
+      cSend.disabled = true;
+      cSend.addEventListener('click', async function () {
+        var issue = addressIssue();
+        if (issue) { reportTx($('#c-result'), { state: 'err', message: issue }, 'the commitment'); return; }
+        var amountUgot = toUgot(cAmount.value);
+        var salt = cSalt.value;
+        if (amountUgot === null || amountUgot === '0' || !salt) {
+          reportTx($('#c-result'), { state: 'err', message: 'Fill in the amount and the salt first.' }, 'the commitment');
+          return;
+        }
+        var hash = await commitHash(a.id, state.address, amountUgot, salt);
+        var el = $('#c-result');
+        if (el) { el.className = 'txout pending'; el.textContent = 'Waiting for the wallet\u2026'; }
+        try {
+          var outcome = await doContract({
+            caller: state.address,
+            send: String(a.bond || state.bond) + 'ugnot',
+            pkg_path: CONFIG.pkgPath,
+            func: 'CommitBid',
+            args: [String(a.id), hash]
+          });
+          reportTx(el, outcome, 'the commitment', 'bond ' + fmtGnot(a.bond || state.bond) + ' GNOT');
+          if (outcome.state === 'ok') {
+            saveDraft(id, { amount: cAmount.value.trim(), salt: salt, commitment: hash });
+            setTimeout(function () { load(false); }, 2500);
+          }
+        } catch (e) {
+          reportTx(el, { state: 'err', message: (e && e.message) ? e.message : 'the wallet call threw', raw: e && e.message }, 'the commitment');
+        }
+      });
+    }
+
+    // ---- reveal submit
+    var rSend = $('#r-send');
+    if (rSend) {
+      rSend.addEventListener('click', async function () {
+        var issue = addressIssue();
+        if (issue) { reportTx($('#r-result'), { state: 'err', message: issue }, 'the reveal'); return; }
+        var amountUgot = toUgot(rAmount.value);
+        var salt = rSalt.value;
+        if (amountUgot === null || amountUgot === '0' || !salt) {
+          reportTx($('#r-result'), { state: 'err', message: 'Fill in the amount and the salt first.' }, 'the reveal');
+          return;
+        }
+        var el = $('#r-result');
+        if (el) { el.className = 'txout pending'; el.textContent = 'Waiting for the wallet\u2026'; }
+        try {
+          var outcome = await doContract({
+            caller: state.address,
+            send: amountUgot + 'ugnot',
+            pkg_path: CONFIG.pkgPath,
+            func: 'RevealBid',
+            args: [String(a.id), amountUgot, salt]
+          });
+          reportTx(el, outcome, 'the reveal', 'escrowing ' + fmtGnot(amountUgot) + ' GNOT');
+          if (outcome.state === 'ok') setTimeout(function () { load(false); }, 2500);
+        } catch (e) {
+          reportTx(el, { state: 'err', message: (e && e.message) ? e.message : 'the wallet call threw', raw: e && e.message }, 'the reveal');
+        }
+      });
+    }
+
+    // ---- settle submit
+    var sSend = $('#s-send');
+    if (sSend) {
+      sSend.addEventListener('click', async function () {
+        var el = $('#s-result');
+        if (el) { el.className = 'txout pending'; el.textContent = 'Waiting for the wallet\u2026'; }
+        var caller = isAddress(state.address) ? state.address : '';
+        try {
+          var outcome = await doContract({
+            caller: caller,
+            send: '',
+            pkg_path: CONFIG.pkgPath,
+            func: 'Settle',
+            args: [String(a.id)]
+          });
+          reportTx(el, outcome, 'the settlement');
+          if (outcome.state === 'ok') setTimeout(function () { load(false); }, 2500);
+        } catch (e) {
+          reportTx(el, { state: 'err', message: (e && e.message) ? e.message : 'the wallet call threw', raw: e && e.message }, 'the settlement');
+        }
+      });
+    }
+
+    if (hasWallet() && !isAddress(state.address)) {
+      var addrInput = $('#acct');
+      if (addrInput) {
+        walletAccount().then(function (r) {
+          if (r && r.address && !state.address) {
+            state.address = r.address;
+            saveAddress(r.address);
+            addrInput.value = r.address;
+            addrInput.dispatchEvent(new Event('input'));
+          }
+        });
+      }
+    }
+
+    recomputeCommit();
+    recomputeReveal();
+  }
+
+  /* ------------------------------------------------------------------- router */
+  function parseHash() {
+    var h = (location.hash || '').replace(/^#/, '');
+    var m = /^\/auction\/(\d+)$/.exec(h);
+    if (m) return { view: 'detail', id: Number(m[1]) };
+    return { view: 'index', id: null };
+  }
+
+  function route() {
+    var r = parseHash();
+    state.view = r.view;
+    state.viewId = r.id;
+    if (state.status === 'ok') render();
+    else if (state.status === 'error') render();
+  }
+
+  /* --------------------------------------------------------------------- load */
+  var inFlight = false;
+
+  async function load(showLoading) {
+    if (inFlight) return;
+    inFlight = true;
+    if (showLoading && state.status !== 'ok') {
+      state.status = 'loading';
+      render();
+    }
+    var dot = $('#chain-dot');
+    if (dot && state.status !== 'ok') dot.className = 'dot is-loading';
+    try {
+      var doc = await fetchRealm();
+      var changed = applyData(doc);
+      if (showLoading || changed || state.view === 'index') render();
+      else updateLive();
+      updateChainChrome();
+    } catch (err) {
+      if (state.status === 'ok' && state.auctions.length) {
+        // Keep showing what we already have; surface the staleness instead.
+        var s = $('#chain-status');
+        if (s) {
+          s.textContent = 'stale · ' + timeAgo(state.fetchedAt);
+          s.style.color = 'var(--amber)';
+          s.title = (err && err.title ? err.title : 'read failed') + ' — ' + (err && err.detail ? err.detail : '');
+        }
+      } else {
+        setError(err);
+        render();
+      }
+    } finally {
+      inFlight = false;
+      if (showLoading) {
+        var n = $('#chain-status');
+        if (n && state.status === 'ok') n.textContent = 'realm read · just now';
+      }
+    }
+  }
+
+  function useSampleData() {
+    state.status = 'ok';
+    state.error = null;
+    applyData(sampleDoc());
+    render();
+    var s = $('#chain-status');
+    if (s) {
+      s.textContent = 'sample data · demos the UI only';
+      s.style.color = 'var(--amber)';
+      s.title = 'This is not chain state. Reload to try the real RPC again.';
+    }
+  }
+
+  function sampleDoc() {
+    var now = Math.floor(Date.now() / 1000);
+    var seller = 'g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y';
+    var b1 = 'g1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    var b2 = 'g1p3zk8c7m2qy1t6vf5uw9rnd4ashjeg7lx0nc2v';
+    var b3 = 'g1a7v6n4tzx2q9klm3f8wsdr5cpenh0gyj4bu7qm';
+    return {
+      now: now,
+      bond: 1000000,
+      auctions: [
+        { id: 4, seller: seller, title: 'Bavarian field telescope, 1911', description: 'Brass tube on the original wooden tripod. Optics are clear, with one hairline scratch on the objective that does not affect the image. Sold as seen; the reserve is the seller\u2019s own bid.', reserve: 12000000, bond: 1000000, commitEnd: now + 3 * 3600, revealEnd: now + 27 * 3600, phase: 'committing', sold: false, settled: false, price: 0, forfeited: 0, bids: [
+          { bidder: b1, commitment: '4b8f1e7d2c9a3506fe71b8d40c2a9f6e1d3b7a0c8e5f2914bd6a3c7e0f5d8b21', revealed: false },
+          { bidder: b2, commitment: '9e2c4a7f1b6d8530ac47e2f9b8d1063c5f7a9e2b4d8c1f6039b72e5a4c8d1f60', revealed: false },
+          { bidder: b3, commitment: '1f7a3c9e5b2d8046cf93a1e7b4d2f6058c3e9a7b1d4f26c8e0a5b7d3f9c1e246', revealed: false }
+        ]},
+        { id: 3, seller: seller, title: 'Ledger of the K\u00f6ln guild of smiths, 1783', description: 'Hand-bound, 212 leaves, calf over oak boards. Two commitments are still sealed; the reveal window is open now.', reserve: 5000000, bond: 1000000, commitEnd: now - 900, revealEnd: now + 5 * 3600, phase: 'revealing', sold: false, settled: false, price: 0, forfeited: 0, bids: [
+          { bidder: b1, commitment: '3d5b9f1a7c2e4806bd93f1a7e5c2b8d6046f9a3c7e1b5d8f204a6c9e3b7d1f52', revealed: true, amount: 7000000 },
+          { bidder: b2, commitment: '7c1e5a9d3b6f2048ec93a5b7d1f9c3e6028a4d7b1e5c9f3604a8d2c6e1b7f593', revealed: true, amount: 5100000 },
+          { bidder: b3, commitment: '0a4c8e2b6d1f9537ab48e2c6f9d1057b3e9a5c1d7f2b6048a3e7c1b5d9f2a640', revealed: false }
+        ]},
+        { id: 2, seller: seller, title: 'Pair of brass dividers, ship\u2019s pattern', description: '', reserve: 900000, bond: 1000000, commitEnd: now - 7200, revealEnd: now - 600, phase: 'settling', sold: false, settled: false, price: 0, forfeited: 0, bids: [
+          { bidder: b1, commitment: '6b2d8f4a1c7e9350bd4e8a2c6f1d9b7053e7a1c5d9f2b64807c3e1b5d9a2f461', revealed: true, amount: 400000 },
+          { bidder: b2, commitment: '2e6a0c4f8b3d1795ce37b1e5a9d2f6480b4c7e1a5d9f36082a6c4e1b7d5f93a2', revealed: false }
+        ]},
+        { id: 1, seller: seller, title: 'Sextant, Hughes & Son, 1897', description: 'Varnished mahogany case, brass arc, in-service paperwork from 1897 to 1932.', reserve: 5000000, bond: 1000000, commitEnd: now - 86400 * 3, revealEnd: now - 86400 * 2, phase: 'sold', sold: true, settled: true, winner: b1, price: 7000000, forfeited: 1000000, bids: [
+          { bidder: b1, commitment: '228742ad0ef4082aa66e7fee58450710c7a623fd542e992425acdec7f0cc576f', revealed: true, amount: 9000000 },
+          { bidder: b2, commitment: '5f8c2a6e0b4d1973ac58e2f6b1d4058c7e3a9b5d1f6c2e8047a3b9e5c1d7f246', revealed: true, amount: 7000000 },
+          { bidder: b3, commitment: '8d4f0b2e6a1c9537bd48e2f6c1a9057b3e7a5d9c1f4b6082a6e3c7b1d5f9a240', revealed: false }
+        ]}
+      ]
+    };
+  }
+
+  /* --------------------------------------------------------------------- boot */
+  function boot() {
+    app = document.getElementById('app');
+    var gw = document.getElementById('gnoweb-link');
+    if (gw) gw.href = CONFIG.gnowebPrimary;
+    var host = document.getElementById('chain-host');
+    if (host) host.textContent = CONFIG.rpc.replace(/^https?:\/\//, '');
+    var cid = document.getElementById('chain-id');
+    if (cid) cid.textContent = CONFIG.chainId;
+
+    state.address = loadAddress();
+
+    var refresh = document.getElementById('refresh');
+    if (refresh) {
+      refresh.addEventListener('click', function () {
+        refresh.disabled = true;
+        refresh.textContent = 'reading';
+        load(true).finally(function () {
+          refresh.disabled = false;
+          refresh.textContent = 'refresh';
+        });
+      });
+    }
+
+    window.addEventListener('hashchange', route);
+
+    render();
+    load(true);
+    tickers.push(setInterval(updateLive, 1000));
+    tickers.push(setInterval(function () { updateChainChrome(); }, 5000));
+    refetchTimer = setInterval(function () {
+      if (document.hidden) return;
+      load(false);
+    }, 60000);
+  }
+
+  // Expose the hashing helpers so the trust claim is checkable from the console.
+  window.Gavel = {
+    commitHash: commitHash,
+    preimage: preimage,
+    sha256Hex: sha256Hex,
+    sha256HexSync: sha256HexSync,
+    toUgot: toUgot,
+    fmtGnot: fmtGnot,
+    config: CONFIG,
+    state: state
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>
