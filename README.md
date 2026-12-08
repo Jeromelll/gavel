@@ -4,6 +4,11 @@
 
 Live realm (Onyx testnet): https://gnoweb.onyx.testnets.gno.land/r/g1jdrt9hdsw88kfxcy4z3desg0ftmx7sg27rxt4y/gavel
 Web client: https://jeromelll.github.io/gavel/
+Demo video: [docs/demo.mp4](docs/demo.mp4) — one real auction, start to finish, on onyx-1
+
+Three bidders (3, 5 and 4 GNOT) ran through that realm: the 5 GNOT bidder won and
+paid **4 GNOT**, the losers were refunded in full, and the realm's balance went to
+zero. That auction is `#4`; `#5` is open right now if you want to commit a bid.
 
 ---
 
