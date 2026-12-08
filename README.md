@@ -116,7 +116,9 @@ gno/
     filetests/z_1_flow_filetest.gno   a real three-bidder run against the realm
 index.html                   web client (published by GitHub Pages)
 deploy/gavel/                exactly the files that were deployed
-scripts/                     deploy + demo helpers
+scripts/demo_record.py       drives one real auction on onyx-1 and records the client
+docs/demo.mp4                the recording it produced
+docs/shots/                  stills from the live site
 ```
 
 ## Run the tests
